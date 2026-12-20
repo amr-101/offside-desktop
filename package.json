@@ -1,0 +1,37 @@
+{
+  "name": "offside",
+  "version": "1.0.0",
+  "description": "OFFSIDE - Cafe, Restaurant and Play management system",
+  "author": "AZ Tech",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.aztech.offside",
+    "productName": "OFFSIDE",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "src/**/*", "build/icon.*", "package.json"],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OFFSIDE",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    },
+    "portable": { "artifactName": "OFFSIDE-portable.exe" }
+  }
+}

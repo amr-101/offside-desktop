@@ -1,0 +1,34 @@
+'use strict';
+// ====================== Reports ======================
+const RPT = {
+  sales: ['ملخص المبيعات', (a, b) => { const p = pl(a, b); return { cols: ['البند', 'القيمة'], rows: [['عدد الفواتير', p.os.length], ['إجمالي المبيعات (شامل)', p.sales], ['المرتجعات', p.refunds], ['صافي المبيعات', p.net], ['ضريبة القيمة المضافة', p.tax], ['خدمة', p.svc], ['تكلفة البضاعة', p.cogs], ['المصروفات', p.exp], ['صافي الربح التقريبي', p.profit]] } }],
+  daily: ['المبيعات اليومية', (a, b) => { const m = {}; paidIn(a, b).forEach(o => { const k = ymd(o.paidAt), x = m[k] ||= [k, 0, 0]; x[1]++; x[2] = R2(x[2] + T(o).total) }); return { cols: ['اليوم', 'الفواتير', 'المبيعات'], rows: Object.values(m).sort() } }],
+  hourly: ['المبيعات بالساعة', (a, b) => { const m = Array.from({ length: 24 }, (_, i) => [i + ':00', 0, 0]); paidIn(a, b).forEach(o => { const h = new Date(o.paidAt).getHours(); m[h][1]++; m[h][2] = R2(m[h][2] + T(o).total) }); return { cols: ['الساعة', 'الفواتير', 'المبيعات'], rows: m.filter(x => x[1]) } }],
+  items: ['مبيعات الأصناف', (a, b) => { const m = {}; paidIn(a, b).forEach(o => o.items.filter(i => !i.void && !i.time).forEach(i => { const x = m[i.name] ||= [i.name, 0, 0, 0]; x[1] += i.qty; x[2] = R2(x[2] + lineAmt(i)); x[3] = R2(x[3] + (i.gift ? 0 : (i.price - (i.cost || 0)) * i.qty)) })); return { cols: ['الصنف', 'الكمية', 'المبيعات', 'هامش الربح'], rows: Object.values(m).sort((x, y) => y[2] - x[2]) } }],
+  cats: ['مبيعات الأقسام', (a, b) => { const m = {}; paidIn(a, b).forEach(o => o.items.filter(i => !i.void && !i.time).forEach(i => { const n = DB.cats.find(c => c.id == prodOf(i.pid)?.cat)?.name || 'أخرى', x = m[n] ||= [n, 0, 0]; x[1] += i.qty; x[2] = R2(x[2] + lineAmt(i)) })); return { cols: ['القسم', 'الكمية', 'المبيعات'], rows: Object.values(m).sort((x, y) => y[2] - x[2]) } }],
+  type: ['حسب نوع الطلب', (a, b) => { const m = {}; paidIn(a, b).forEach(o => { const x = m[TY[o.type]] ||= [TY[o.type], 0, 0]; x[1]++; x[2] = R2(x[2] + T(o).total) }); return { cols: ['النوع', 'الفواتير', 'المبيعات'], rows: Object.values(m) } }],
+  pay: ['طرق الدفع', (a, b) => { const m = {}; paidIn(a, b).forEach(o => (o.pays || []).forEach(p => { const x = m[PAYM[p.m]] ||= [PAYM[p.m], 0, 0]; x[1]++; x[2] = R2(x[2] + p.a - (p.m == 'cash' ? (o.chg || 0) : 0)) })); return { cols: ['الطريقة', 'العمليات', 'المبلغ'], rows: Object.values(m) } }],
+  cashier: ['أداء الكاشير', (a, b) => { const os = paidIn(a, b); return { cols: ['الكاشير', 'الفواتير', 'المبيعات', 'الخصومات'], rows: act(DB.users).map(u => { const x = os.filter(o => o.uid == u.id); return [u.name, x.length, R2(sum(x, o => T(o).total)), R2(sum(x, o => T(o).d))] }) } }],
+  disc: ['الخصومات والهدايا', (a, b) => ({ cols: ['الفاتورة', 'الكاشير', 'الخصم', 'هدايا'], rows: paidIn(a, b).filter(o => T(o).d > 0 || o.items.some(i => i.gift)).map(o => ['#' + o.no, o.cash, T(o).d, R2(sum(o.items.filter(i => i.gift && !i.void), i => i.price * i.qty))]) })],
+  void: ['الإلغاءات والمرتجعات', (a, b) => ({ cols: ['الوقت', 'المستخدم', 'العملية', 'التفاصيل'], rows: DB.log.filter(l => l.t >= a && l.t < b && ['void', 'cancel', 'refund', 'reopen', 'psFree'].includes(l.a)).map(l => [fDT(l.t), l.u, l.a, l.x]) })],
+  tax: ['الضرائب والخدمة', (a, b) => { const os = paidIn(a, b); return { cols: ['البند', 'القيمة'], rows: [['الوعاء قبل الضريبة', R2(sum(os, o => T(o).sub - T(o).d))], ['خدمة', R2(sum(os, o => T(o).svc))], ['ضريبة ترفيه', R2(sum(os, o => T(o).ent))], ['ضريبة قيمة مضافة', R2(sum(os, o => T(o).vat))], ['رسوم توصيل', R2(sum(os, o => T(o).fee))]] } }],
+  ps: ['البلايستيشن (تفصيل فردي/زوجي)', (a, b) => { const rows = []; DB.psh.filter(h => h.end >= a && h.end < b).forEach(h => (h.rows || []).forEach(r => rows.push([h.dn, fDT(h.st), r.l, durTxt(r.min), r.rate, R2(r.amt)]))); return { cols: ['الجهاز', 'البداية', 'النوع', 'المدة', 'سعر/س', 'المبلغ'], rows } }],
+  psdev: ['إيراد الأجهزة', (a, b) => ({ cols: ['الجهاز', 'الجلسات', 'الساعات', 'الإيراد'], rows: act(DB.devs).map(d => { const x = DB.psh.filter(h => h.dev == d.id && h.end >= a && h.end < b); return [d.name, x.length, R2(sum(x, 'min') / 60), R2(sum(x, 'amt'))] }) })],
+  stock: ['حركة المخزون', (a, b) => ({ cols: ['الوقت', 'الخامة', 'النوع', 'الكمية', 'ملاحظة'], rows: DB.smv.filter(x => x.t >= a && x.t < b).map(x => [fDT(x.t), (x.kind == 'm' ? matOf(x.ref)?.name : prodOf(x.ref)?.name) || '', x.type, x.qty, x.note]) })],
+  stockval: ['قيمة المخزون الحالية', () => ({ cols: ['الخامة', 'الكمية', 'التكلفة', 'القيمة'], rows: act(DB.mats).map(m => [m.name, m.qty, m.cost, R2(m.qty * m.cost)]) })],
+  debt: ['أرصدة العملاء الآجلة', () => ({ cols: ['العميل', 'التليفون', 'الرصيد'], rows: act(DB.custs).filter(c => c.bal).map(c => [c.name, c.phone, c.bal]) })],
+  supdebt: ['أرصدة الموردين', () => ({ cols: ['المورد', 'المستحق'], rows: act(DB.sups).filter(s => s.bal).map(s => [s.name, s.bal]) })],
+  exp: ['المصروفات', (a, b) => { const m = {}; DB.exps.filter(e => !e.del && e.t >= a && e.t < b).forEach(e => m[e.cat] = R2((m[e.cat] || 0) + e.amount)); return { cols: ['البند', 'المبلغ'], rows: Object.entries(m) } }],
+  shifts: ['الورديات', (a, b) => ({ cols: ['الكاشير', 'الفتح', 'الإغلاق', 'المتوقع', 'الفعلي', 'الفرق'], rows: DB.shifts.filter(s => s.close >= a && s.close < b).map(s => [s.u, fDT(s.open), fDT(s.close), s.expected, s.act, s.diff]) })],
+  profit: ['الأرباح والخسائر', (a, b) => { const p = pl(a, b); return { cols: ['البند', 'القيمة'], rows: [['المبيعات', p.sales], ['− المرتجعات', p.refunds], ['− تكلفة البضاعة', p.cogs], ['= مجمل الربح', R2(p.net - p.cogs)], ['− المصروفات', p.exp], ['= صافي الربح', p.profit]] } }]
+};
+PG.reports = () => {
+  const k = S.rk || 'sales', [a, b] = rangeOf('rgr'), r = RPT[k][1](a, b); S._rep = { k, ...r };
+  return `<div class=bar><h2>التقارير</h2><select data-c=rk>${Object.entries(RPT).map(([id, v]) => `<option value=${id} ${k == id ? 'selected' : ''}>${v[0]}</option>`).join('')}</select><button class=g data-a=rp.print>🖨 طباعة</button><button class=g data-a=rp.csv>CSV</button><button class=g data-a=rp.xls>Excel</button></div>${rangeBar('rgr')}
+  <h3>${RPT[k][0]}</h3>` + tbl(r.cols.map((c, i) => [c, x => typeof x[i] == 'number' ? R2(x[i]) : E(x[i]), typeof r.rows[0]?.[i] == 'number' ? 'n' : '']), r.rows, { empty: 'لا بيانات في الفترة' });
+};
+I.rk = el => { S.rk = el.value; view() };
+const repRows = () => [S._rep.cols, ...S._rep.rows];
+A['rp.csv'] = () => exportCSV(RPT[S._rep.k][0], repRows());
+A['rp.xls'] = () => exportXLS(RPT[S._rep.k][0], repRows());
+A['rp.print'] = () => { const [a, b] = rangeOf('rgr'); printDoc(`${hdrDoc()}<h3>${RPT[S._rep.k][0]}</h3><div class=s>${fD(a)} — ${fD(b - 1)}</div><table class=r><tr>${S._rep.cols.map(c => `<th>${c}`).join('')}</tr>${S._rep.rows.map(r => `<tr>${r.map(c => `<td>${typeof c == 'number' ? f2(c) : E(c)}`).join('')}</tr>`).join('')}</table>`, 'rep', { dialog: 0 }) };
